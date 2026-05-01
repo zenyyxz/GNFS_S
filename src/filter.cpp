@@ -24,6 +24,15 @@ std::vector<std::vector<size_t>> Filter::build_matrix(const std::vector<Relation
                 row.push_back(idx);
             }
         }
+
+        // Add quadratic character bits
+        size_t quad_start = num_rational_fb + num_algebraic_fb;
+        for (size_t i = 0; i < rel.quad_chars.size(); ++i) {
+            if (rel.quad_chars[i] != 0) {
+                row.push_back(quad_start + i);
+            }
+        }
+
         matrix.push_back(row);
     }
     

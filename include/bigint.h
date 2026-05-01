@@ -40,6 +40,7 @@ public:
     BigInt& operator*=(const BigInt& other);
     BigInt& operator/=(const BigInt& other);
     BigInt& operator%=(const BigInt& other);
+    uint64_t operator%(uint64_t divisor) const; // Fast remainder for single limb
     BigInt& operator<<=(size_t shift_bits);
     BigInt& operator>>=(size_t shift_bits);
 

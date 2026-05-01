@@ -56,10 +56,16 @@ BigInt MathUtils::modPow(BigInt base, BigInt exp, const BigInt& mod) {
 }
 
 BigInt MathUtils::modSqrt(const BigInt& a, const BigInt& p) {
+    if (a % p == 0) return 0;
+    
+    // If p is not prime, Tonelli-Shanks is not directly applicable.
+    // However, in our GNFS context, we can try it anyway or use it as a 
+    // trigger to find the factors.
     if (jacobi(a, p) != 1) {
-        if (a % p == 0) return 0;
-        throw std::runtime_error("Square root does not exist");
+        throw std::runtime_error("Square root does not exist or p is composite");
     }
+    
+    // Fast path for p = 3 mod 4
     if (p % BigInt(4) == 3) return modPow(a, (p + 1) / 4, p);
     
     BigInt s = 0, d = p - 1;

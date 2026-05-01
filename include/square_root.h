@@ -9,7 +9,11 @@ namespace gnfs {
 
 class SquareRoot {
 public:
-    static BigInt solve(const std::vector<Relation>& relations, const std::vector<uint8_t>& dependency, const GNFS_Polynomials& polys, const BigInt& n);
+    static BigInt solve(const std::vector<Relation>& relations, 
+                        const std::vector<uint8_t>& dependency, 
+                        const GNFS_Polynomials& polys, 
+                        const BigInt& n,
+                        const std::vector<BigInt>& rational_fb);
 };
 
 } // namespace gnfs

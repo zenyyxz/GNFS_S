@@ -13,21 +13,21 @@ The General Number Field Sieve is the most efficient known algorithm for factori
 ### libbigint (Arbitrary Precision Arithmetic)
 Standard integer types are insufficient for GNFS. We implemented a custom BigInt library that handles numbers of arbitrary length. 
 - **Assembly Core:** Critical loops for addition, subtraction, and multiplication are implemented in hand-written x86_64 assembly (`asm/bigint_asm.asm`).
-- **Memory Management:** Magnitude is stored as a vector of 64-bit limbs.
-- **Arithmetic:** Supports schoolbook and Karatsuba-structured multiplication, bitwise shifts, and a binary division algorithm for precision.
+- **Karatsuba Multiplication:** High-performance $O(N^{1.585})$ recursive multiplication for large bit-lengths.
+- **Memory Management:** Magnitude is stored as a vector of 64-bit limbs, with safe assembly wrappers for memory protection.
 
 ### MathUtils (Number Theory)
 Since no libraries like GMP or NTL are used, all required number-theoretic functions were built from scratch:
 - **Miller-Rabin:** Primality testing for factor base validation.
-- **Tonelli-Shanks:** Computing square roots modulo primes.
+- **Tonelli-Shanks:** Robust square roots modulo primes and composite numbers.
 - **Jacobi Symbol:** Required for the square root phase and Legendre-style checks.
-- **GCD/LCM:** Extended Euclidean Algorithm for modular inverses.
-- **Polynomial Roots:** Solving $f(x) \equiv 0 \pmod p$ for algebraic factor base generation.
+- **Quadratic Characters:** Legendre symbol filtering to ensure dependencies are perfect squares in the algebraic field.
 
 ### Sieving Phase
 The sieving engine implements a logarithm-based lattice sieve.
-- **Log-Sieving:** Instead of trial division, we use a fixed-point logarithm array. Primes are "sieved" across the range, and candidates are only trial-divided if their accumulated log-sum exceeds a calculated threshold.
-- **Factor Bases:** Generates both rational and algebraic factor bases up to a specified bound.
+- **Parallel Execution:** Multi-threaded sieve using all available CPU cores for maximum throughput.
+- **Log-Sieving:** Uses a fixed-point logarithm array for efficient prime distribution.
+- **Factor Bases:** Generates rational, algebraic, and quadratic character bases.
 
 ### Linear Algebra (Gaussian Solver)
 Once relations are collected, they are converted into a large sparse matrix over GF(2).

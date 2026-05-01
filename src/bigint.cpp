@@ -4,6 +4,90 @@
 
 namespace gnfs {
 
+static size_t trim_limbs(const BigInt::limb_t* a, size_t len) {
+    while (len > 0 && a[len - 1] == 0) len--;
+    return len;
+}
+
+static BigInt::limb_t safe_add_asm(BigInt::limb_t* res, const BigInt::limb_t* a, size_t a_len, 
+                                   const BigInt::limb_t* b, size_t b_len) {
+    a_len = trim_limbs(a, a_len);
+    b_len = trim_limbs(b, b_len);
+    if (a_len >= b_len) {
+        return bigint_add_asm(res, a, a_len, b, b_len);
+    } else {
+        return bigint_add_asm(res, b, b_len, a, a_len);
+    }
+}
+
+static BigInt::limb_t safe_sub_asm(BigInt::limb_t* res, const BigInt::limb_t* a, size_t a_len, 
+                                   const BigInt::limb_t* b, size_t b_len) {
+    a_len = trim_limbs(a, a_len);
+    b_len = trim_limbs(b, b_len);
+    if (a_len >= b_len) {
+        return bigint_sub_asm(res, a, a_len, b, b_len);
+    } else {
+        return bigint_sub_asm(res, a, a_len, b, b_len);
+    }
+}
+
+static void karatsuba_mul_recursive(BigInt::limb_t* res, const BigInt::limb_t* a, size_t a_len, 
+                                     const BigInt::limb_t* b, size_t b_len) {
+    a_len = trim_limbs(a, a_len);
+    b_len = trim_limbs(b, b_len);
+
+    if (a_len < 32 || b_len < 32) {
+        for (size_t i = 0; i < a_len + b_len; ++i) res[i] = 0;
+        if (a_len > 0 && b_len > 0) {
+            bigint_mul_asm(res, a, a_len, b, b_len);
+        }
+        return;
+    }
+
+    if (a_len < b_len) {
+        karatsuba_mul_recursive(res, b, b_len, a, a_len);
+        return;
+    }
+
+    size_t m = a_len / 2;
+    if (m >= b_len) {
+        for (size_t i = 0; i < a_len + b_len; ++i) res[i] = 0;
+        karatsuba_mul_recursive(res, a, m, b, b_len);
+        
+        std::vector<BigInt::limb_t> hi_res((a_len - m) + b_len, 0);
+        karatsuba_mul_recursive(hi_res.data(), a + m, a_len - m, b, b_len);
+        
+        safe_add_asm(res + m, res + m, a_len + b_len - m, hi_res.data(), hi_res.size());
+        return;
+    }
+
+    karatsuba_mul_recursive(res, a, m, b, m);
+
+    size_t hi_a_len = a_len - m;
+    size_t hi_b_len = b_len - m;
+    std::vector<BigInt::limb_t> z2(hi_a_len + hi_b_len, 0);
+    karatsuba_mul_recursive(z2.data(), a + m, hi_a_len, b + m, hi_b_len);
+
+    size_t max_m = std::max(hi_a_len, m);
+    std::vector<BigInt::limb_t> a_sum(max_m + 1, 0);
+    std::vector<BigInt::limb_t> b_sum(max_m + 1, 0);
+    
+    a_sum[max_m] = safe_add_asm(a_sum.data(), a, m, a + m, hi_a_len);
+    b_sum[max_m] = safe_add_asm(b_sum.data(), b, m, b + m, hi_b_len);
+    
+    size_t a_sum_len = a_sum[max_m] ? max_m + 1 : max_m;
+    size_t b_sum_len = b_sum[max_m] ? max_m + 1 : max_m;
+    
+    std::vector<BigInt::limb_t> z1(a_sum_len + b_sum_len, 0);
+    karatsuba_mul_recursive(z1.data(), a_sum.data(), a_sum_len, b_sum.data(), b_sum_len);
+
+    safe_sub_asm(z1.data(), z1.data(), z1.size(), z2.data(), z2.size());
+    safe_sub_asm(z1.data(), z1.data(), z1.size(), res, 2 * m);
+
+    safe_add_asm(res + 2 * m, res + 2 * m, a_len + b_len - 2 * m, z2.data(), z2.size());
+    safe_add_asm(res + m, res + m, a_len + b_len - m, z1.data(), z1.size());
+}
+
 BigInt::BigInt() : negative(false) {}
 
 BigInt::BigInt(int64_t v) : negative(v < 0) {
@@ -65,29 +149,23 @@ BigInt& BigInt::operator+=(const BigInt& other) {
         size_t n = std::max(limbs.size(), other.limbs.size());
         limbs.resize(n, 0);
         
-        limb_t carry;
-        if (limbs.size() >= other.limbs.size()) {
-            carry = bigint_add_asm(limbs.data(), limbs.data(), limbs.size(), other.limbs.data(), other.limbs.size());
-        } else {
-            carry = bigint_add_asm(limbs.data(), limbs.data(), limbs.size(), other.limbs.data(), other.limbs.size());
-        }
+        limb_t carry = safe_add_asm(limbs.data(), limbs.data(), limbs.size(), other.limbs.data(), other.limbs.size());
         
         if (carry) {
             limbs.push_back(carry);
         }
     } else {
-        // Different signs: a + (-b) = a - b
         bool old_neg = negative;
         negative = false;
         BigInt abs_other = other;
         abs_other.negative = false;
 
         if (*this >= abs_other) {
-            bigint_sub_asm(limbs.data(), limbs.data(), limbs.size(), abs_other.limbs.data(), abs_other.limbs.size());
+            safe_sub_asm(limbs.data(), limbs.data(), limbs.size(), abs_other.limbs.data(), abs_other.limbs.size());
             negative = old_neg;
         } else {
             BigInt res = abs_other;
-            bigint_sub_asm(res.limbs.data(), res.limbs.data(), res.limbs.size(), limbs.data(), limbs.size());
+            safe_sub_asm(res.limbs.data(), res.limbs.data(), res.limbs.size(), limbs.data(), limbs.size());
             *this = std::move(res);
             negative = !old_neg;
         }
@@ -102,45 +180,19 @@ BigInt& BigInt::operator-=(const BigInt& other) {
     return *this += neg_other;
 }
 
-// Karatsuba recursion. 
-// workspace: pre-allocated limb buffer to avoid thrashing the heap.
-static void karatsuba_mul(BigInt::limb_t* res, const BigInt::limb_t* a, size_t a_len, 
-                          const BigInt::limb_t* b, size_t b_len, BigInt::limb_t* workspace) {
-    // Threshold for schoolbook fallback.
-    if (a_len < 32 || b_len < 32) {
-        for (size_t i = 0; i < a_len + b_len; ++i) res[i] = 0;
-        bigint_mul_asm(res, a, a_len, b, b_len);
-        return;
-    }
-
-    if (a_len < b_len) {
-        karatsuba_mul(res, b, b_len, a, a_len, workspace);
-        return;
-    }
-
-    // Split point
-    size_t m = a_len / 2;
-    if (m >= b_len) {
-        // Unbalanced split
-        karatsuba_mul(res, a, m, b, b_len, workspace);
-        karatsuba_mul(res + m, a + m, a_len - m, b, b_len, workspace);
-        return;
-    }
-
-    // TODO: Full workspace-based Karatsuba implementation for production.
-    // For now, schoolbook handles the magnitude well enough for testing.
-}
-
 BigInt& BigInt::operator*=(const BigInt& other) {
     if (limbs.empty() || other.limbs.empty()) {
         *this = 0;
         return *this;
     }
 
-    // Schoolbook magnitude check.
-    // Karatsuba or NTT would go here for multi-kilobit targets.
     std::vector<limb_t> res(limbs.size() + other.limbs.size(), 0);
-    bigint_mul_asm(res.data(), limbs.data(), limbs.size(), other.limbs.data(), other.limbs.size());
+    
+    if (limbs.size() >= 32 && other.limbs.size() >= 32) {
+        karatsuba_mul_recursive(res.data(), limbs.data(), limbs.size(), other.limbs.data(), other.limbs.size());
+    } else {
+        bigint_mul_asm(res.data(), limbs.data(), limbs.size(), other.limbs.data(), other.limbs.size());
+    }
     
     limbs = std::move(res);
     negative = (negative != other.negative);
@@ -227,6 +279,16 @@ BigInt& BigInt::operator%=(const BigInt& other) {
     return *this;
 }
 
+uint64_t BigInt::operator%(uint64_t divisor) const {
+    if (divisor == 0) throw std::domain_error("Division by zero");
+    uint64_t rem = 0;
+    for (size_t i = limbs.size(); i > 0; --i) {
+        __uint128_t temp = (__uint128_t)rem << 64 | limbs[i-1];
+        rem = (uint64_t)(temp % divisor);
+    }
+    return rem;
+}
+
 void BigInt::div_mod(const BigInt& dividend, const BigInt& divisor, BigInt& quotient, BigInt& remainder) {
     if (divisor == 0) throw std::domain_error("Division by zero");
     
@@ -243,7 +305,6 @@ void BigInt::div_mod(const BigInt& dividend, const BigInt& divisor, BigInt& quot
     }
 
     if (b.limbs.size() == 1) {
-        // Optimization for single limb divisor
         limb_t div = b.limbs[0];
         BigInt q;
         q.limbs.resize(a.limbs.size());
@@ -262,7 +323,6 @@ void BigInt::div_mod(const BigInt& dividend, const BigInt& divisor, BigInt& quot
         return;
     }
 
-    // General case: Binary division for now
     quotient = 0;
     remainder = 0;
     for (size_t i = a.bit_length(); i > 0; --i) {
@@ -322,7 +382,6 @@ std::string BigInt::toString(int base) const {
             sprintf(buf, "%016lx", limbs[i-1]);
             s += buf;
         }
-        // Trim leading zeros
         size_t first = s.find_first_not_of('0');
         if (std::string::npos == first) return "0";
         return (negative ? "-" : "") + s.substr(first);
