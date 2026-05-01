@@ -1,0 +1,12 @@
+# Build artifacts
+build/
+*.a
+gnfs
+test_bigint
+test_math
+test_pipeline
+
+# System files
+.DS_Store
+*.swp
+*.o
